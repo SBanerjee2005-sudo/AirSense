@@ -1,0 +1,38 @@
+# Results (kept out of git for now)
+results/
+
+# Data files
+data/
+*.csv
+*.parquet
+*.feather
+*.xlsx
+*.xls
+
+# Saved models and scalers
+models/
+checkpoints/
+*.pkl
+*.joblib
+*.h5
+*.hdf5
+*.keras
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# Secrets and environment variables
+.env
+.env.*
+secrets.toml
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
