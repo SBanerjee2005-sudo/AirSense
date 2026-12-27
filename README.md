@@ -1,8 +1,24 @@
 # AirSense: PM2.5 / PM10 Forecasting Dashboard
 
-A Streamlit dashboard for exploring the precomputed evaluation, forecast, explainability, and data-quality outputs of **AirSense**—an hourly PM2.5 and PM10 forecasting project across **11 monitoring stations in Kolkata and Howrah**.
+Hourly PM2.5 and PM10 forecasting for **11 monitoring stations in Kolkata and Howrah**, 6, 12 and 24 hours ahead. The project has an evaluation on past unseen data, a Streamlit dashboard, a FastAPI service and automated tests.
 
-**Version 2 (`results_v2/`)** is the main result in this dashboard. **Version 1 (`results/`)** is preserved as the earlier negative result.
+**This is a research prototype. It is not a live or real-time forecaster, and it must not be used for health decisions.**
+
+**Version 2** is the main result. **Version 1** is kept as the earlier negative result.
+
+## What Is in the Prototype
+
+- **Dashboard (`app.py`):** pages 1 to 8 show the precomputed results, and page 9, **Forecast now (replay mode)**, runs the saved models from a chosen past hour.
+- **API (`airsense_api.py`):** replay forecasts, observed AQI and alert decisions.
+- **Forecast code (`airsense_v2_infer.py`):** builds the features using only readings up to the chosen hour.
+- **AQI and alerts (`airsense_v2_aqi.py`, `airsense_v2_alerts.py`):** CPCB-style AQI from observed data, and a demonstration alert rule. No messages are sent to anyone.
+- **Tests (`tests/`):** run on GitHub Actions after each push to `main`. They use made-up data, so they check the code and say nothing about forecast accuracy.
+
+## Replay Mode
+
+Replay mode picks a past hour, forecasts using only earlier readings, and shows what was recorded afterwards.
+
+The models used here (`airsense_v2_prod_train.py`) were trained on **all** data up to `2026-11-08`, including the hours you can replay. **A close match in replay mode is not evidence of accuracy.** These production models have no held-out evaluation. The evidence for the method is the Version 2 final test below, which used different model fits.
 
 ## Version 2 (Main Result)
 
@@ -35,7 +51,18 @@ On the final test set (`results_v2/final_test_summary.csv` and `results_v2/final
 - **November is short and underpredicted:** `2026-11` contains only 8 days (ending `2026-11-08 23:00`) and shows systematic negative bias (`-5.38` to `-12.50` in `results_v2/monthly_by_pollutant_horizon.csv`) when concentrations are highest (cause not tested).
 - **Validation-only SHAP:** SHAP summaries (`results_v2/shap_v2_group_shares.csv`) were computed on validation data using models refit on the training period only, not the final train+validation fit, and reflect model reliance rather than physical causes.
 - **Data quality flags:** `results_v2/v2_quality_summary_train_validation.csv` records repeated-value runs (e.g., rainfall/wind-speed/CO flatlines) and minor out-of-range counts.
-- **Research prototype:** Not for live forecasting, health alerts, or policy decisions.
+- **Scope:** one city area and about two years of data. Results may not apply elsewhere.
+- **Overlapping windows:** forecast windows overlap, so hourly errors are not independent.
+- **Validation was used for choices:** features and settings were chosen on validation data.
+- **Weather adds little:** on validation, mean skill was `12.60%` with all inputs and `12.02%` with PM only.
+- **Sensors:** there is no independent calibration of the station readings.
+- **Forecast bands:** they apply 24-hour CPCB breakpoints to hourly forecasts. They are indicative only, not an official AQI or an AQI forecast.
+- **AQI assumptions:** an 8-hour window needs at least 6 valid hours, and the Severe band is extrapolated and capped at 500.
+- **Data terms:** redistribution terms have not been verified.
+
+## Future Work
+
+- **Live data:** an hourly concentration feed for these stations is needed, with its terms checked, stored history, a scheduled job and a new accuracy check on the live data.
 
 ---
 
@@ -52,26 +79,45 @@ Version 1 (`results/`) is preserved under **Page 8: Version 1 (earlier result)**
 
 ## How to Run
 
-> **Note:** The underlying station data comes from CPCB via XKDR; redistribution terms have not been verified, so data and result files are not included in this repository. `results_v2/` and `results/` are excluded from git via `.gitignore`, so the dashboard requires those folders locally to run. The `airsense_*.py` scripts were run in Google Colab with Google Drive paths and are not needed to run the dashboard.
+> **Note:** The station data comes from CPCB via XKDR. Redistribution terms have not been verified, so data, models and result files are not in this repository.
 
-1. Open a terminal in the project folder (`d:\AirSense\airsense_project`).
-2. (Recommended) Create and activate a virtual environment:
-   PowerShell:
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
-   Command Prompt (`cmd.exe`):
-   ```cmd
-   python -m venv .venv
-   .venv\Scripts\activate.bat
-   ```
-3. Install dependencies:
-   ```powershell
-   pip install -r requirements.txt
-   ```
-4. Launch the Streamlit dashboard:
-   ```powershell
-   streamlit run app.py
-   ```
-5. Open the local URL shown in the terminal (usually `http://localhost:8501`).
+**Files you need locally**
+
+- Dashboard pages 1 to 8: the `results_v2/` and `results/` folders.
+- Page 9 and the API: `local_data/data/processed_v2/airsense_v2_master_hourly.csv` and `local_data/data/models_v2_prod/` (6 model files and `manifest.json`). Set `AIRSENSE_DATA_ROOT` to use a folder other than `local_data/`.
+
+**Setup** (Python 3.11, Windows Command Prompt)
+
+```cmd
+python -m venv .venv
+.venv\Scripts\activate.bat
+pip install -r requirements.txt
+```
+
+**Dashboard**
+
+```cmd
+streamlit run app.py
+```
+
+**API** (then open `http://127.0.0.1:8000/docs`)
+
+```cmd
+python -m uvicorn airsense_api:app
+```
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /health` | Data range and number of models loaded |
+| `GET /stations` | Station ids and names |
+| `GET /forecast?origin=2026-11-01T12:00` | Replay forecasts with indicative bands |
+| `GET /aqi?station=site_1416&at=2026-11-01T12:00` | AQI from observed readings |
+| `POST /alerts?origin=2026-11-01T12:00` | Alert decisions, also written to `local_data/logs/` |
+
+**Tests** (no data files needed)
+
+```cmd
+python -m pytest -q
+```
+
+The data download, training and evaluation scripts were run in Google Colab with Google Drive paths.
