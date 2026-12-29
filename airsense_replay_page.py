@@ -10,6 +10,7 @@ import streamlit as st
 import airsense_v2_alerts as alerts
 import airsense_v2_aqi as aqi
 import airsense_v2_infer as infer
+import airsense_v2_ranges as ranges
 from airsense_api import BAND_DISCLAIMER, EVALUATION_NOTE, STATIONS
 
 SKIP_DAYS = 7  # the models use up to a week of history
@@ -28,6 +29,23 @@ def load_everything(root: str):
     return wide, models, manifest
 
 
+@st.cache_resource(show_spinner="Loading range models...")
+def load_range_models(folder: str):
+    return ranges.load_ranges(folder)
+
+
+def range_record(folder: Path) -> str:
+    """How often the ranges held in the later check, read from the saved table."""
+    path = folder / "later_check_by_target.csv"
+    if not path.exists():
+        return ""
+    t = pd.read_csv(path)
+    return (f" In a later check (April to 8 November 2026) the real value fell inside "
+            f"{t['coverage_%'].min():.0f}% to {t['coverage_%'].max():.0f}% of the time, but only "
+            f"{t['coverage_top10_%'].min():.0f}% to {t['coverage_top10_%'].max():.0f}% "
+            f"in the most polluted 10% of hours.")
+
+
 def origin_limits(index: pd.DatetimeIndex) -> tuple[pd.Timestamp, pd.Timestamp]:
     return index.min() + pd.Timedelta(days=SKIP_DAYS), index.max()
 
@@ -39,11 +57,13 @@ def build_table(forecasts: pd.DataFrame, wide: dict, station: str) -> pd.DataFra
         series = wide[r.pollutant][station]
         actual = series.get(r.target_time, float("nan"))
         band = aqi.indicative_band(r.pollutant, r.forecast)
+        extra = {"Likely low": r.low, "Likely high": r.high} if "low" in forecasts.columns else {}
         rows.append({
             "Pollutant": r.pollutant,
             "Hours ahead": int(r.horizon_h),
             "Target time": r.target_time,
             "Forecast": r.forecast,
+            **extra,
             "Last reading": r.persistence,
             "Day before target": r.seasonal_naive,
             "Indicative band": band["indicative_category"] if band else None,
@@ -61,6 +81,12 @@ def history_chart(table: pd.DataFrame, wide: dict, station: str, pollutant: str,
     fig = go.Figure()
     fig.add_scatter(x=before.index, y=before.values, name="Observed before", line=dict(color="#2563eb"))
     fig.add_scatter(x=after.index, y=after.values, name="Observed later", line=dict(color="#94a3b8", dash="dot"))
+    if "Likely low" in points.columns:
+        # one vertical bar per forecast, from the low to the high end of the range
+        for i, r in enumerate(points.to_dict("records")):
+            fig.add_scatter(x=[r["Target time"]] * 2, y=[r["Likely low"], r["Likely high"]], mode="lines",
+                            line=dict(color="rgba(249,115,22,0.35)", width=10),
+                            name="80% range", legendgroup="range", showlegend=i == 0)
     fig.add_scatter(x=points["Target time"], y=points["Forecast"], name="Forecast", mode="markers",
                     marker=dict(color="#f97316", size=12, symbol="diamond"))
     fig.update_layout(yaxis_title=f"{pollutant} (µg/m³)", xaxis_title=None)
@@ -106,17 +132,35 @@ def render_replay() -> None:
     if forecasts.empty:
         st.info("No forecast: this station has no PM reading at the chosen hour. Try another hour.")
         return
+    range_folder = root / "data" / "intervals_v2"
+    range_models = load_range_models(str(range_folder))
+    if range_models:
+        forecasts = ranges.add_ranges(wide, range_models, forecasts)
     table = build_table(forecasts, wide, station)
     missing = [p for p in ("PM2.5", "PM10") if p not in set(table["Pollutant"])]
     if missing:
         st.info(f"No {', '.join(missing)} forecast: there is no reading at the chosen hour.")
 
+    if range_models:
+        r = forecasts.sort_values(["pollutant", "horizon_h"], ascending=[False, True]).iloc[0]
+        st.info(f"**In {r['horizon_h']} hours, {r['pollutant']} is likely to be between "
+                f"{r['low']:.0f} and {r['high']:.0f} µg/m³** (80% range).")
+
     st.subheader("Forecasts (µg/m³)")
     number = st.column_config.NumberColumn(format="%.1f")
     st.dataframe(table, hide_index=True, width="stretch", column_config={
         name: number for name in ("Forecast", "Last reading", "Day before target",
-                                  "Observed later", "Forecast minus observed")})
+                                  "Observed later", "Forecast minus observed",
+                                  "Likely low", "Likely high")})
     st.caption(BAND_DISCLAIMER + " An empty observed value means there is no reading for that hour.")
+
+    if range_models:
+        note = "The likely range is built to hold the real value about 8 times in 10." + range_record(range_folder)
+        if origin <= pd.Timestamp("2026-03-31 23:00"):
+            note += " The range models were trained or adjusted on data from this period, so judge them after March 2026."
+        if ((forecasts["forecast"] < forecasts["low"]) | (forecasts["forecast"] > forecasts["high"])).any():
+            note += " A forecast can fall outside its range because the two come from separately trained models."
+        st.caption(note)
 
     pollutant = st.radio("Chart", sorted(set(table["Pollutant"]), reverse=True), horizontal=True)
     st.plotly_chart(history_chart(table, wide, station, pollutant, origin), width="stretch")
