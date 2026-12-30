@@ -864,6 +864,7 @@ def main() -> None:
             "7. Feature test and data quality",
             "8. Version 1 (earlier result)",
             "9. Forecast now (replay mode)",
+            "10. City map (replay mode)",
         ],
     )
 
@@ -877,7 +878,7 @@ def main() -> None:
     v1_metrics = load_v1_csv("final_test_metrics.csv")
     v1_passed = int(v1_metrics["success"].sum())
     st.sidebar.caption(f"Version 1 (earlier result): {v1_passed} / {len(v1_metrics)} passed")
-    st.sidebar.caption("Pages 1-8 read precomputed results; page 9 runs the saved models on local data.")
+    st.sidebar.caption("Pages 1-8 read precomputed results; pages 9 and 10 run the saved models on local data.")
 
     if page == "1. Overview (v2)":
         render_v2_overview()
@@ -900,6 +901,10 @@ def main() -> None:
         from airsense_replay_page import render_replay
 
         render_replay()
+    elif page == "10. City map (replay mode)":
+        from airsense_map_page import render_map
+
+        render_map()
 
 
 if __name__ == "__main__":
