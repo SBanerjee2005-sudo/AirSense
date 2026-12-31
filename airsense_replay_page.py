@@ -9,6 +9,7 @@ import streamlit as st
 
 import airsense_v2_alerts as alerts
 import airsense_v2_aqi as aqi
+import airsense_v2_explain as why
 import airsense_v2_infer as infer
 import airsense_v2_ranges as ranges
 from airsense_api import BAND_DISCLAIMER, EVALUATION_NOTE, STATIONS
@@ -93,6 +94,28 @@ def history_chart(table: pd.DataFrame, wide: dict, station: str, pollutant: str,
     return fig
 
 
+def why_chart(result: dict):
+    labels = ["Model's typical change"] + list(result["pushes"])
+    values = [result["typical_change"]] + list(result["pushes"].values())
+    fig = go.Figure(go.Bar(
+        x=values, y=labels, orientation="h", text=[f"{v:+.1f}" for v in values], textposition="auto",
+        marker_color=["#f97316" if v > 0 else "#2563eb" for v in values]))
+    fig.update_layout(xaxis_title="Push on the forecast change (µg/m³)", yaxis=dict(autorange="reversed"),
+                      height=360, margin=dict(l=0, r=0, t=10, b=0))
+    return fig
+
+
+def render_why(wide, models, manifest, forecasts, station, origin) -> None:
+    st.subheader("Why this forecast?")
+    choices = [(r.pollutant, int(r.horizon_h)) for r in forecasts.itertuples()]
+    pollutant, horizon = st.selectbox("Explain", choices, format_func=lambda c: f"{c[0]}, {c[1]} hours ahead")
+    result = why.explain(wide, models, manifest, station, pollutant, horizon, origin)
+    st.markdown(why.sentence(result, pollutant, horizon))
+    st.plotly_chart(why_chart(result), width="stretch")
+    st.caption("Orange pushes the forecast up, blue pushes it down. The bars add up to the predicted change. "
+               "They show what the model relied on, not what causes pollution.")
+
+
 def render_replay() -> None:
     st.title("Forecast now (replay mode)")
     st.caption("Pick a past hour. The forecast uses only readings up to that hour. This is not a live forecast.")
@@ -164,6 +187,8 @@ def render_replay() -> None:
 
     pollutant = st.radio("Chart", sorted(set(table["Pollutant"]), reverse=True), horizontal=True)
     st.plotly_chart(history_chart(table, wide, station, pollutant, origin), width="stretch")
+
+    render_why(wide, models, manifest, forecasts, station, origin)
 
     st.subheader("Alerts for this hour")
     # A throwaway log: the screen reruns on every click and must not change the real alert log.
